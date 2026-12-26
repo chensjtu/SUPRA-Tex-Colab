@@ -28,8 +28,8 @@ Colab Cell 3 automatically clones upstream `Supra-3D/SUPRA-Tex`, downloads prebu
 2. **Turing T4 (`sm_75`) FP16 Autocast**: Auto-selects `float16` on pre-Ampere GPUs (`sm_<80`) so PyTorch SDPA runs Cutlass Memory-Efficient Attention instead of falling back to OOM-prone math SDPA, while keeping `bfloat16` unchanged on Ampere+ (L4 / 3090 / A100 / H800).
 3. **Streaming Half-Precision Completion Load**: Streams the 60 Transformer block linear weights from safetensors directly into `fp16` (T4) or `bf16` (L4 via `SUPRATEX_COMPLETION_DTYPE=bf16`), cutting denoiser CPU RAM and GPU VRAM from **~8.4 GB → ~4.2 GB** (keeping norms, embeddings, input/output layers, and normalization buffers in `fp32`).
 4. **Dynamic Low-VRAM Observation K/V Cache**: Automatically enables static-O K/V caching in `--low-vram` mode whenever ≥ 4 GiB VRAM headroom remains (~25–35% faster denoising).
-5. **Sprint GPU Export & Fast Baking**: Exposes `--optimization sprint`, `--steps`, and `--resolution {512,1024}` on `texturing.py` and wires `fixed_bake_launch_config` into chunked low-VRAM baking (GPU UV atlas in ~0.37s + GPU pull-push fill + fast GLB writer).
-6. **Sprint3D 4-Step Geometry Distillation (Full Edition)**: Integrates `configs/inference/sprint_*.yml` and the 4-step sparse-structure student for fast L4/A100 Image-to-3D.
+5. **Sprint GPU Export & Fast Baking**: Exposes `--optimization sprint`, `--steps`, and `--resolution {512,1024}` on `texturing.py` and wires `fixed_bake_launch_config` into chunked low-VRAM baking (GPU UV atlas in ~0.22–0.44s + GPU pull-push fill + fast GLB writer).
+6. **Sprint3D 4-Step Geometry Distillation & Local NVMe SSD Hybrid Staging (Full Edition)**: Integrates `configs/inference/sprint_*.yml` + the 4-step sparse-structure student, stages 4.1 GB small/gated files from Drive + 58 GB public HF weights onto local NVMe SSD (~3.3 min once) to eliminate DriveFS FUSE stalls (**~8× faster** on A100), and fixes `RMBG2`/`BiRefNet` FP16 input dtype mismatch for RGB photos.
 
 ### Measured End-to-End Free Colab T4 Benchmark / 免费 Colab T4 端到端实测 (`pitcher_plant`, 1024 / 15 steps / 2K atlas)
 
@@ -44,6 +44,16 @@ Verified verbatim on a fresh standard Free Colab **Tesla T4** (`14.6 GB VRAM`, `
 | Cell 5–6 | `texturing.py` Sprint inference (GPU UV `0.44s`, bake+GLB `3s`) / 贴图补全与烘焙导出 | **166.0s** |
 | Cell 7 | 3D `<model-viewer>` + BaseColor & Metallic-Roughness atlas preview / 3D 交互预览与贴图检查 | **2.3s** |
 | **Total / 合计** | **Blank T4 → 7.62 MB PBR GLB (`41,210` verts, `46,530` faces, Peak RAM `6.58 GB`, Peak VRAM `5.8 GiB`)** | **290.8s (~4.85 min)** |
+
+### Measured End-to-End Colab A100 80GB Benchmark / Colab A100 80GB 端到端实测
+
+Verified on **Colab A100-SXM4-80GB High-RAM** (`79 GB VRAM`, `167 GB RAM`, `12 CPUs`, Python 3.13, PyTorch `2.14.1+cu130`) using precompiled `all-gpus` wheels (**~1 min** install) + **Local NVMe SSD Hybrid Staging** (**200.7s / 3.3 min** one-time setup, **~8× faster** than streaming over DriveFS FUSE which took 1,221–1,388s):
+
+| Preset / 预设 | Input Image / 测试图 | Frontend | Completion + Export | Total Time / 单图总耗时 | Output PBR GLB |
+| --- | --- | ---: | ---: | ---: | --- |
+| **Sprint Fast** (`512 / 512, 2K`) | `mechanical_beetle.png` | 117.6s | 23.9s | **145.8s (~2.43 min)** | `8.19 MB` (`10,150` v / `9,502` f, `2K`) |
+| **Sprint Balanced** (`g512 / m1024, 4K`) | `pumpkin_wizard.png` (RGB) | 104.0s | 67.1s | **176.0s (~2.93 min)** | `22.29 MB` (`9,051` v / `9,822` f, `4K`) |
+| **Sprint High** (`1024 / 1024, 4K`) | `peony_teapot.png` | 103.9s | 37.8s | **146.1s (~2.44 min)** | `16.00 MB` (`7,116` v / `9,434` f, `4K`) |
 
 ---
 
