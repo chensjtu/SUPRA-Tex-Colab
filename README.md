@@ -17,7 +17,7 @@ Google Colab notebooks and lightweight runtime patches for running **[SUPRA-Tex]
 
 ## Included Speedups & T4 Compatibility (`patches/t4_speedup.patch`)
 
-Colab Cell 3 automatically clones upstream `Supra-3D/SUPRA-Tex`, downloads prebuilt T4 wheels from [GitHub Releases](https://github.com/chensjtu/SUPRA-Tex-Colab/releases) (cutting install from **~34 min → ~20s** even without Google Drive!), and applies [`patches/t4_speedup.patch`](patches/t4_speedup.patch):
+Colab Cell 3 automatically clones upstream `Supra-3D/SUPRA-Tex`, downloads prebuilt wheels from [GitHub Releases](https://github.com/chensjtu/SUPRA-Tex-Colab/releases) (both **Free T4 `sm_75`** and **L4/A100/H100 `all-gpus`** — cutting install from **~35 min → ~20–30s** even without Google Drive!), and applies [`patches/t4_speedup.patch`](patches/t4_speedup.patch):
 
 1. **Fast Fixed FlexGEMM Sparse Kernels (`kernel_config.py`)**: Bypasses FlexGEMM's exhaustive nested Triton autotuning on uncached GPUs (T4 `sm_75` automatically, L4 `sm_89` via `SUPRATEX_FAST_FLEXGEMM=1`), eliminating 10–60+ minute cold-start autotune stalls.
 2. **Turing T4 (`sm_75`) FP16 Autocast**: Auto-selects `float16` on pre-Ampere GPUs (`sm_<80`) so PyTorch SDPA runs Cutlass Memory-Efficient Attention instead of falling back to OOM-prone math SDPA, while keeping `bfloat16` unchanged on Ampere+ (L4 / 3090 / A100 / H800).
