@@ -1,0 +1,357 @@
+diff --git a/supratex/inference/checkpoint.py b/supratex/inference/checkpoint.py
+index a2d8943..c93e11f 100644
+--- a/supratex/inference/checkpoint.py
++++ b/supratex/inference/checkpoint.py
+@@ -3,7 +3,7 @@ from __future__ import annotations
+ 
+ import json
+ from pathlib import Path, PurePosixPath, PureWindowsPath
+-from typing import Any
++from typing import Any, Mapping
+ 
+ 
+ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+@@ -86,35 +86,51 @@ def validate_completion_checkpoint(checkpoint: str | Path) -> Path:
+     return path
+ 
+ 
+-def load_completion_state_dict(checkpoint: str | Path, *, torch_module: Any = None) -> dict[str, Any]:
++def load_completion_state_dict(
++    checkpoint: str | Path,
++    *,
++    torch_module: Any = None,
++    cast_dtypes: Mapping[str, Any] | None = None,
++) -> dict[str, Any]:
+     """Load CPU tensors from safe files or a legacy weights-only checkpoint.
+ 
+     Safetensors maps the files on CPU; the caller retains ownership of model
+     device placement. All index/header validation finishes before tensor reads.
++    When ``cast_dtypes`` is supplied, floating-point tensors are cast per key
++    as they are read so low-RAM hosts never retain a full FP32 copy in memory.
+     """
+     path = Path(checkpoint).expanduser()
++    result: dict[str, Any] = {}
++
++    def _insert(raw_key: Any, tensor: Any) -> None:
++        if not isinstance(raw_key, str):
++            raise TypeError("checkpoint model state keys must be strings")
++        name = raw_key.removeprefix("module.")
++        if name in result:
++            raise ValueError(f"duplicate completion tensor key after removing module prefix: {name!r}")
++        if cast_dtypes is not None and name in cast_dtypes:
++            target_dtype = cast_dtypes[name]
++            if hasattr(tensor, "is_floating_point") and tensor.is_floating_point() and tensor.dtype != target_dtype:
++                tensor = tensor.to(dtype=target_dtype)
++        result[name] = tensor
++
+     if path.name.endswith((".safetensors", ".safetensors.index.json")):
+         from safetensors import safe_open
+         shards = _safe_shards(path)
+-        state = {}
+         for shard, keys in shards.items():
+             with safe_open(str(shard), framework="pt", device="cpu") as handle:
+-                state.update((key, handle.get_tensor(key)) for key in sorted(keys))
+-    else:
+-        if path.suffix not in (".pt", ".pth"):
+-            raise ValueError("unsupported completion checkpoint format")
+-        if torch_module is None:
+-            import torch as torch_module
+-        state = torch_module.load(path, map_location="cpu", weights_only=True)
+-        state = state.get("model", state) if isinstance(state, dict) else state
++                for key in sorted(keys):
++                    _insert(key, handle.get_tensor(key))
++        return result
++
++    if path.suffix not in (".pt", ".pth"):
++        raise ValueError("unsupported completion checkpoint format")
++    if torch_module is None:
++        import torch as torch_module
++    state = torch_module.load(path, map_location="cpu", weights_only=True)
++    state = state.get("model", state) if isinstance(state, dict) else state
+     if not isinstance(state, dict):
+         raise TypeError("checkpoint must contain a model state dictionary")
+-    result = {}
+-    for key, tensor in state.items():
+-        if not isinstance(key, str):
+-            raise TypeError("checkpoint model state keys must be strings")
+-        name = key.removeprefix("module.")
+-        if name in result:
+-            raise ValueError(f"duplicate completion tensor key after removing module prefix: {name!r}")
+-        result[name] = tensor
++    for key in list(state.keys()):
++        _insert(key, state.pop(key))
+     return result
+diff --git a/supratex/inference/mesh_export.py b/supratex/inference/mesh_export.py
+index e4877c2..6d0c111 100644
+--- a/supratex/inference/mesh_export.py
++++ b/supratex/inference/mesh_export.py
+@@ -21,7 +21,7 @@ from .texture_export import prepare_texture_maps
+ 
+ 
+ def _bake_in_chunks(attrs, mask, positions, *, vertices, faces, bvh, attr_volume,
+-                    coords, grid_size, aabb, voxel_size, chunk_size=262144):
++                    coords, grid_size, aabb, voxel_size, chunk_size=262144, sample_fn=grid_sample_3d):
+     """Bound BVH triangle and trilinear-query intermediates per atlas chunk."""
+     rows = mask.flatten().nonzero().flatten()
+     flattened = attrs.view(-1, attrs.shape[-1])
+@@ -32,7 +32,7 @@ def _bake_in_chunks(attrs, mask, positions, *, vertices, faces, bvh, attr_volume
+         _, face_id, uvw = bvh.unsigned_distance(positions[start:stop], return_uvw=True)
+         triangle = vertices[faces[face_id.long()]]
+         projected = (triangle * uvw.unsqueeze(-1)).sum(dim=1)
+-        flattened[rows[start:stop]] = grid_sample_3d(
++        flattened[rows[start:stop]] = sample_fn(
+             attr_volume, sparse_coords, shape=shape,
+             grid=((projected - aabb[0]) / voxel_size).reshape(1, -1, 3),
+             mode='trilinear',
+@@ -364,7 +364,7 @@ def _glb_steps(
+         attr_volume, coords = attr_volume.cuda(), coords.cuda()
+         _bake_in_chunks(attrs, mask, valid_pos, vertices=vertices, faces=faces, bvh=bvh,
+                         attr_volume=attr_volume, coords=coords, grid_size=grid_size,
+-                        aabb=aabb, voxel_size=voxel_size)
++                        aabb=aabb, voxel_size=voxel_size, sample_fn=sample)
+         del attr_volume, coords, valid_pos, bvh, vertices, faces
+         torch.cuda.empty_cache()
+     else:
+diff --git a/supratex/inference/pipeline.py b/supratex/inference/pipeline.py
+index 9671767..2c3dea1 100644
+--- a/supratex/inference/pipeline.py
++++ b/supratex/inference/pipeline.py
+@@ -462,12 +462,53 @@ def _completion_stage(model: Any, torch: Any, device: str, *, layer_offload: boo
+         torch.cuda.empty_cache()
+ 
+ 
++def _system_ram_bytes() -> int | None:
++    """Best-effort total system RAM in bytes without third-party dependencies."""
++    try:
++        return int(os.sysconf("SC_PAGE_SIZE")) * int(os.sysconf("SC_PHYS_PAGES"))
++    except (AttributeError, OSError, ValueError):
++        return None
++
++
++def _low_vram_completion_weight_dtype(torch: Any, device: str) -> Any:
++    """Choose streaming weight dtype for completion in low-VRAM mode.
++
++    On 24 GiB+ GPUs with ample system RAM (e.g. RTX 3090 / L4), keep the
++    original FP32 checkpoint residency (returns None). On 16 GiB-class /
++    pre-Ampere GPUs (e.g. Colab T4: 15 GB VRAM, 12.7 GB RAM, sm_75) or
++    low-RAM hosts (<= 24 GiB), stream transformer block linear weights as
++    half precision (fp16 on sm_<80, bf16 on sm_80+) to cut CPU RAM and VRAM
++    in half (~4.2 GB instead of ~8.4 GB).
++    """
++    requested = os.environ.get("SUPRATEX_COMPLETION_DTYPE", "auto").strip().lower()
++    if requested in ("fp32", "float32"):
++        return None
++    if requested in ("fp16", "float16"):
++        return torch.float16
++    if requested in ("bf16", "bfloat16"):
++        return torch.bfloat16
++    if requested != "auto":
++        raise ValueError(f"SUPRATEX_COMPLETION_DTYPE must be auto, fp32, fp16, or bf16; got {requested!r}")
++    if not torch.cuda.is_available():
++        return None
++    selected = torch.device(device)
++    index = selected.index if selected.index is not None else torch.cuda.current_device()
++    props = torch.cuda.get_device_properties(index)
++    ram = _system_ram_bytes()
++    tight_vram = props.total_memory <= 16 * 1024 ** 3
++    tight_ram = ram is not None and ram <= 24 * 1024 ** 3
++    if props.major < 8 or tight_vram or tight_ram:
++        return torch.bfloat16 if props.major >= 8 else torch.float16
++    return None
++
++
+ def _run_completion_low_vram(*, case: Mapping[str, Any], back_case: Mapping[str, Any] | None,
+                              ckpts: Path, config: Mapping[str, Any], dataset: Mapping[str, Any],
+                              checkpoint_path: Path, partial_stats: Mapping[str, Any], resolved: Any,
+                              runtime: Mapping[str, Any], device: str, seed: int, output: str | Path,
+                              texture_size: int, decimation_target: int, texture_format: str, gutter: bool, options=None) -> dict[str, Any]:
+     """Serialize completion stages and keep only their CPU handoffs alive."""
++    import gc
+     options = options or load_options()
+     RESOLUTION = options.completion.resolution
+     LATENT_RESOLUTION = RESOLUTION // 16
+@@ -479,6 +520,7 @@ def _run_completion_low_vram(*, case: Mapping[str, Any], back_case: Mapping[str,
+         shape_cpu = _stage_sparse(shape, "cpu", keep_topology=True)
+         shape = _stage_sparse(shape, device)
+     del shape_encoder
++    gc.collect()
+     texture_encoder = _load_vae(models, _stem(ckpts / "tex_enc_next_dc_f16c32_fp16", "material encoder"))
+     with _completion_stage(texture_encoder, torch, device):
+         if back_case is None:
+@@ -490,23 +532,36 @@ def _run_completion_low_vram(*, case: Mapping[str, Any], back_case: Mapping[str,
+             observation, completion_metadata = encode_two_views(surface, shape, case, back_case, texture_encoder,
+                                                        partial_stats, runtime, device)
+     del texture_encoder, surface
++    gc.collect()
+     torch.cuda.empty_cache()
+ 
+-    from supratex.pipelines.observation_guided_completion import build_completion_model, sample_material_latents
+-    state = load_completion_state_dict(checkpoint_path, torch_module=torch)
+-    model = build_completion_model(config, state, assign_weights=True)
++    from supratex.pipelines.observation_guided_completion import (
++        build_completion_model, expected_completion_dtypes, sample_material_latents,
++    )
++    weight_dtype = _low_vram_completion_weight_dtype(torch, device)
++    cast_dtypes = expected_completion_dtypes(config, weight_dtype)
++    if weight_dtype is not None:
++        print(f"Completion weights: streaming transformer blocks as {str(weight_dtype).removeprefix('torch.')}", flush=True)
++    state = load_completion_state_dict(checkpoint_path, torch_module=torch, cast_dtypes=cast_dtypes)
++    model = build_completion_model(config, state, assign_weights=True, weight_dtype=weight_dtype)
+     model.resolution = RESOLUTION // 16
+-    del state
++    del state, cast_dtypes
++    gc.collect()
+     with _completion_stage(model, torch, device):
+         shape_condition = shape.replace(feats=(shape.feats - torch.as_tensor(dataset["shape_slat_normalization"]["mean"], device=device)[None]) / torch.as_tensor(dataset["shape_slat_normalization"]["std"], device=device)[None])
+         noise = shape.replace(feats=torch.randn((shape.coords.shape[0], 32), generator=torch.Generator(device=device).manual_seed(int(seed)), device=device))
+-        print("Observation cache: disabled (low VRAM)", flush=True)
+-        sampled = sample_material_latents(model, noise, concat_cond=shape_condition, partial_z_obs=observation, steps=options.completion.steps, rescale_t=3., sigma_min=1e-5, use_observation_cache=False).samples
++        cache_bytes = 2 * (len(model.blocks) + len(model.refiners)) * observation.feats.shape[0] * model.model_channels * 2
++        free_bytes, _ = torch.cuda.mem_get_info(noise.feats.device)
++        disable_cache = os.environ.get("SUPRATEX_DISABLE_OBS_CACHE", "0").strip().lower() in {"1", "true", "yes", "on"}
++        use_cache = (not disable_cache) and (free_bytes >= cache_bytes * 1.25 + 4 * 1024 ** 3)
++        print(f"Observation cache: {'enabled (low VRAM, headroom ok)' if use_cache else 'disabled (low VRAM headroom)'}", flush=True)
++        sampled = sample_material_latents(model, noise, concat_cond=shape_condition, partial_z_obs=observation, steps=options.completion.steps, rescale_t=3., sigma_min=1e-5, use_observation_cache=use_cache).samples
+         if not torch.equal(sampled.coords, noise.coords) or sampled.feats.shape != noise.feats.shape:
+             raise RuntimeError("material sampler changed sparse support or feature shape")
+         generated = shape.replace(feats=sampled.feats.float() * torch.as_tensor(dataset["pbr_slat_normalization"]["std"], device=device)[None] + torch.as_tensor(dataset["pbr_slat_normalization"]["mean"], device=device)[None])
+         generated_cpu = _stage_sparse(generated, "cpu")
+     del model, shape, shape_condition, noise, sampled, generated, observation
++    gc.collect()
+     torch.cuda.empty_cache()
+ 
+     # Reuse the encoder's exact support in both decoders. Do not carry GPU
+@@ -520,6 +575,7 @@ def _run_completion_low_vram(*, case: Mapping[str, Any], back_case: Mapping[str,
+     del shape_decoder, shape, decoded_shape, guide
+     generated_cpu._spatial_cache = shape_cpu._spatial_cache
+     del shape_cpu
++    gc.collect()
+     torch.cuda.empty_cache()
+ 
+     material_decoder = _load_vae(models, _stem(resolved(dataset["pretrained_pbr_slat_dec"]), "material decoder"))
+@@ -530,6 +586,7 @@ def _run_completion_low_vram(*, case: Mapping[str, Any], back_case: Mapping[str,
+         if decoded.feats.shape[1] != 6: raise RuntimeError("material decoder must emit six PBR channels")
+         decoded_cpu = _stage_sparse(decoded, "cpu")
+     del material_decoder, generated, generated_cpu, guide, guide_cpu, decoded
++    gc.collect()
+     torch.cuda.empty_cache()
+     representation = runtime["MeshWithVoxel"](case["vertices"], case["faces"], [-.5, -.5, -.5], 1. / RESOLUTION, decoded_cpu.coords[:, 1:].int(), decoded_cpu.feats.float().clamp(0, 1), torch.Size([1, 6, RESOLUTION, RESOLUTION, RESOLUTION]), layout=LAYOUT)
+     del decoded_cpu
+diff --git a/supratex/pipelines/observation_guided_completion.py b/supratex/pipelines/observation_guided_completion.py
+index 60fc956..b7350e3 100644
+--- a/supratex/pipelines/observation_guided_completion.py
++++ b/supratex/pipelines/observation_guided_completion.py
+@@ -13,9 +13,31 @@ from .samplers.flow_euler import FlowEulerSampler
+ _NORMALIZATION_KEYS = ('partial_mean', 'partial_std', 'pbr_mean', 'pbr_std')
+ 
+ 
++def select_autocast_dtype(device: torch.device) -> torch.dtype:
++    """Use bfloat16 on Ampere+ (sm_80+) and float16 on older CUDA GPUs such as Turing T4 (sm_75)."""
++    if device.type != 'cuda' or not torch.cuda.is_available():
++        return torch.bfloat16
++    major, _ = torch.cuda.get_device_capability(device)
++    return torch.bfloat16 if major >= 8 else torch.float16
++
++
++def expected_completion_dtypes(
++    config: Mapping[str, Any], weight_dtype: torch.dtype | None,
++) -> dict[str, torch.dtype] | None:
++    """Return per-tensor target dtypes for streaming half-precision checkpoint loads."""
++    if weight_dtype is None:
++        return None
++    args = dict(config['models']['denoiser']['args'])
++    with torch.device('meta'):
++        model = InterleavedFlowTransformer(**args)
++        model.convert_to(weight_dtype)
++    return {name: tensor.dtype for name, tensor in model.state_dict().items()}
++
++
+ def build_completion_model(
+     config: Mapping[str, Any], state_dict: Mapping[str, torch.Tensor], *,
+     assign_weights: bool = False,
++    weight_dtype: torch.dtype | None = None,
+ ) -> InterleavedFlowTransformer:
+     """Strict-load a native static-O Interleaved flow transformer state.
+ 
+@@ -28,6 +50,8 @@ def build_completion_model(
+     # and copying its weights through CPU memory before moving it back to CUDA.
+     with torch.device('meta') if assign_weights else nullcontext():
+         model = InterleavedFlowTransformer(**args)
++        if weight_dtype is not None:
++            model.convert_to(weight_dtype)
+     target = model.state_dict()
+     missing = sorted(set(target) - set(state_dict))
+     unexpected = sorted(set(state_dict) - set(target))
+@@ -81,8 +105,9 @@ def sample_material_latents(
+ ) -> Any:
+     """Sample static-O Interleaved flow transformer with native Euler settings and an opt-in O K/V cache."""
+     sampler = FlowEulerSampler(sigma_min=sigma_min)
+-    autocast = (torch.autocast('cuda', dtype=torch.bfloat16)
+-                if getattr(noise, 'device', torch.device('cpu')).type == 'cuda' else nullcontext())
++    device = getattr(noise, 'device', torch.device('cpu'))
++    autocast = (torch.autocast('cuda', dtype=select_autocast_dtype(device))
++                if device.type == 'cuda' else nullcontext())
+     with torch.no_grad(), autocast:
+         cache_context = (model.observation_cache(noise, concat_cond, partial_z_obs,
+                                                  partial_z_obs_keep_mask)
+diff --git a/texturing.py b/texturing.py
+index 18777ce..fe1e2f7 100644
+--- a/texturing.py
++++ b/texturing.py
+@@ -13,6 +13,12 @@ def _validate_options(args: argparse.Namespace) -> None:
+         raise ValueError("--dual-view and --back-view-dir must be provided together")
+     if args.work_dir is not None and not (args.dual_view or args.refine):
+         raise ValueError("--work-dir requires --dual-view or --refine")
++    if getattr(args, "steps", None) is not None and args.steps < 1:
++        raise ValueError("--steps must be positive")
++    if getattr(args, "resolution", None) is not None and args.resolution not in (512, 1024):
++        raise ValueError("--resolution must be 512 or 1024")
++    if args.dual_view and getattr(args, "resolution", None) not in (None, 1024):
++        raise ValueError("--dual-view requires --resolution 1024")
+     _pipeline.validate_export_options(args)
+ 
+ 
+@@ -124,6 +130,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+     parser.add_argument("--checkpoint", type=Path, help="public material-completion checkpoint; overrides bundle weights")
+     parser.add_argument("--trellis-root", type=Path, help="TRELLIS.2 VAE directory (all four components for HF releases)")
+     parser.add_argument("--seed", type=int)
++    parser.add_argument("--steps", type=int, help="completion sampling steps (default: 25; lower e.g. 12-15 is faster on T4)")
++    parser.add_argument("--resolution", type=int, choices=(512, 1024),
++                        help="completion voxel grid resolution (default: 1024; 512 is faster and lighter on T4)")
++    parser.add_argument("--optimization", choices=("none", "sprint"),
++                        help="export/baking optimization mode; 'sprint' enables GPU UV, GPU pull-push fill, fast GLB writer, and fixed bake kernel")
+     parser.add_argument("--texture-size", type=int)
+     parser.add_argument("--decimation-target", type=int)
+     parser.add_argument("--texture-format", choices=("png", "webp"))
+@@ -185,6 +196,31 @@ def main() -> None:
+     from supratex.inference import run_completion
+     optional = ({"back_view_dir": args.back_view_dir, "work_dir": args.work_dir} if args.dual_view else
+                 {"refine": True, "work_dir": args.work_dir} if args.refine else {})
++    if args.steps is not None or args.resolution is not None or args.optimization is not None:
++        from dataclasses import replace
++        from supratex.inference_options import load_options
++        options = load_options()
++        options = replace(
++            options,
++            optimization=args.optimization if args.optimization is not None else options.optimization,
++            completion=replace(
++                options.completion,
++                resolution=args.resolution if args.resolution is not None else options.completion.resolution,
++                steps=args.steps if args.steps is not None else options.completion.steps,
++            ),
++            export=replace(
++                options.export,
++                texture_size=args.texture_size,
++                decimation_target=args.decimation_target,
++                texture_format=args.texture_format,
++            ),
++            postprocess=replace(
++                options.postprocess,
++                refine=args.refine,
++                remove_floaters=args.remove_floaters,
++            ),
++        ).validate()
++        optional["options"] = options
+     run_completion(input_dir=args.input_dir, output=args.output, model_config=args.model_config, checkpoint=args.checkpoint, trellis_root=args.trellis_root, seed=args.seed, texture_size=args.texture_size, decimation_target=args.decimation_target, texture_format=args.texture_format, gutter=args.gutter, remove_floaters=args.remove_floaters, **optional)
+ 
+ 
