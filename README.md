@@ -17,13 +17,22 @@ Google Colab notebooks and lightweight runtime patches for running **[SUPRA-Tex]
 
 ## Included Speedups & T4 Compatibility (`patches/t4_speedup.patch`)
 
-Colab Cell 3 automatically clones upstream `Supra-3D/SUPRA-Tex` and applies [`patches/t4_speedup.patch`](patches/t4_speedup.patch):
+Colab Cell 3 automatically clones upstream `Supra-3D/SUPRA-Tex`, downloads prebuilt T4 wheels from [GitHub Releases](https://github.com/chensjtu/SUPRA-Tex-Colab/releases) (cutting install from **~34 min → ~20s** even without Google Drive!), and applies [`patches/t4_speedup.patch`](patches/t4_speedup.patch):
 
-1. **Turing T4 (`sm_75`) FP16 Autocast**: Auto-selects `float16` on pre-Ampere GPUs (`sm_<80`) so PyTorch SDPA runs Cutlass Memory-Efficient Attention instead of falling back to OOM-prone math SDPA, while keeping `bfloat16` unchanged on Ampere+ (L4 / 3090 / A100 / H800).
-2. **Streaming Half-Precision Completion Load**: Streams the 60 Transformer block linear weights from safetensors directly into `fp16` (T4) or `bf16` (L4 via `SUPRATEX_COMPLETION_DTYPE=bf16`), cutting denoiser CPU RAM and GPU VRAM from **~8.4 GB → ~4.2 GB** (keeping norms, embeddings, input/output layers, and normalization buffers in `fp32`).
-3. **Dynamic Low-VRAM Observation K/V Cache**: Automatically enables static-O K/V caching in `--low-vram` mode whenever ≥ 4 GiB VRAM headroom remains (~25–35% faster denoising).
-4. **Sprint GPU Export & Fast Baking**: Exposes `--optimization sprint`, `--steps`, and `--resolution {512,1024}` on `texturing.py` and wires `fixed_bake_launch_config` into chunked low-VRAM baking (GPU UV atlas + GPU pull-push fill + fast GLB writer with optional `py-fpng-nb`).
-5. **Sprint3D 4-Step Geometry Distillation (Full Edition)**: Integrates `configs/inference/sprint_*.yml` and the 4-step sparse-structure student for fast L4/A100 Image-to-3D.
+1. **Fast Fixed FlexGEMM Sparse Kernels (`kernel_config.py`)**: Bypasses FlexGEMM's exhaustive nested Triton autotuning on uncached GPUs (T4 `sm_75` automatically, L4 `sm_89` via `SUPRATEX_FAST_FLEXGEMM=1`), eliminating 10–60+ minute cold-start autotune stalls.
+2. **Turing T4 (`sm_75`) FP16 Autocast**: Auto-selects `float16` on pre-Ampere GPUs (`sm_<80`) so PyTorch SDPA runs Cutlass Memory-Efficient Attention instead of falling back to OOM-prone math SDPA, while keeping `bfloat16` unchanged on Ampere+ (L4 / 3090 / A100 / H800).
+3. **Streaming Half-Precision Completion Load**: Streams the 60 Transformer block linear weights from safetensors directly into `fp16` (T4) or `bf16` (L4 via `SUPRATEX_COMPLETION_DTYPE=bf16`), cutting denoiser CPU RAM and GPU VRAM from **~8.4 GB → ~4.2 GB** (keeping norms, embeddings, input/output layers, and normalization buffers in `fp32`).
+4. **Dynamic Low-VRAM Observation K/V Cache**: Automatically enables static-O K/V caching in `--low-vram` mode whenever ≥ 4 GiB VRAM headroom remains (~25–35% faster denoising).
+5. **Sprint GPU Export & Fast Baking**: Exposes `--optimization sprint`, `--steps`, and `--resolution {512,1024}` on `texturing.py` and wires `fixed_bake_launch_config` into chunked low-VRAM baking (GPU UV atlas in ~0.37s + GPU pull-push fill + fast GLB writer).
+6. **Sprint3D 4-Step Geometry Distillation (Full Edition)**: Integrates `configs/inference/sprint_*.yml` and the 4-step sparse-structure student for fast L4/A100 Image-to-3D.
+
+### Measured Free Colab T4 Benchmark (`pitcher_plant`, 1024 grid / 15 steps / 2K atlas)
+
+- **Machine**: Standard Free Colab Tesla T4 (`14.6 GB VRAM`, `12.7 GB RAM`, `2 CPUs`, Python 3.13, PyTorch `2.14.1+cu130`)
+- **End-to-end runtime**: **159.5s (~2.6 min)** including cold Triton JIT compile, voxelization, encoding, 15-step completion, decoding, GPU UV (`0.37s`), baking & GLB export (`3s`)
+- **Peak System RAM**: **6.58 GB** / 12.7 GB (~6 GB headroom)
+- **Peak GPU VRAM**: **5,923 MiB (~5.8 GiB)** / 14.6 GB (~8.8 GiB headroom)
+- **Output**: Valid PBR GLB (`41,210` verts, `46,530` faces, `2048×2048` BaseColor + Metallic-Roughness, `7.60 MB`)
 
 ---
 

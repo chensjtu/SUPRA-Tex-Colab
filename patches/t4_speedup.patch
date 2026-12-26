@@ -81,6 +81,49 @@ index a2d8943..c93e11f 100644
 +    for key in list(state.keys()):
 +        _insert(key, state.pop(key))
      return result
+diff --git a/supratex/inference/kernel_config.py b/supratex/inference/kernel_config.py
+index 86febb6..6c7f4c8 100644
+--- a/supratex/inference/kernel_config.py
++++ b/supratex/inference/kernel_config.py
+@@ -57,8 +57,36 @@ def configure_sparse_kernels() -> dict:
+             return skipped('different_sparse_backend')
+     if 'flex_gemm' in sys.modules:
+         return skipped('flex_gemm_already_imported')
+-    if _runtime_signature() != _VALIDATED:
+-        return skipped('unvalidated_runtime')
++    sig = _runtime_signature()
++    if sig != _VALIDATED:
++        fast_env = os.environ.get('SUPRATEX_FAST_FLEXGEMM', 'auto').strip().lower()
++        use_fast = (fast_env in {'1', 'true', 'yes', 'on'} or
++                    (fast_env == 'auto' and sig is not None and sig['capability'][0] < 8))
++        if not use_fast or sig is None:
++            return skipped('unvalidated_runtime')
++        import triton
++        from supratex.modules.sparse.conv import config as spconv_config
++        spconv_config.FLEX_GEMM_ALGO = 'masked_implicit_gemm'
++        overrides = {'FLEX_GEMM_USE_AUTOTUNE_CACHE': '0',
++                     'FLEX_GEMM_AUTOSAVE_AUTOTUNE_CACHE': '0'}
++        try:
++            os.environ.update(overrides)
++            fg_spconv = importlib.import_module('flex_gemm.kernels.triton.spconv.sparse_submanifold_conv_fwd_masked_implicit_gemm')
++            fg_splitk = importlib.import_module('flex_gemm.kernels.triton.spconv.sparse_submanifold_conv_fwd_masked_implicit_gemm_splitk')
++            fg_bake = importlib.import_module('flex_gemm.kernels.triton.grid_sample.indice_weighed_sum_fwd')
++        finally:
++            for name in overrides:
++                os.environ.pop(name, None)
++        major = sig['capability'][0]
++        spconv_cfg = (triton.Config({'B1': 64, 'B2': 64, 'BK': 32}, num_warps=4, num_stages=2)
++                      if major < 8 else
++                      triton.Config({'B1': 128, 'B2': 128, 'BK': 32}, num_warps=4, num_stages=3))
++        fg_spconv.sparse_submanifold_conv_fwd_masked_implicit_gemm_kernel.configs = [spconv_cfg]
++        fg_splitk.sparse_submanifold_conv_fwd_masked_implicit_gemm_splitk_kernel.configs = [spconv_cfg]
++        fg_bake.indice_weighed_sum_fwd_kernel.configs = [triton.Config({'BM': 32, 'BK': 8}, num_warps=2)]
++        preset = f"fast_fixed_sm{sig['capability'][0]}{sig['capability'][1]}_masked_implicit_gemm"
++        _CONFIGURED = {'enabled': True, 'preset': preset}
++        return dict(_CONFIGURED)
+ 
+     from ._kernel_config_h800 import CONFIG
+ 
 diff --git a/supratex/inference/mesh_export.py b/supratex/inference/mesh_export.py
 index e4877c2..6d0c111 100644
 --- a/supratex/inference/mesh_export.py
