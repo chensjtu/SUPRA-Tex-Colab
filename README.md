@@ -8,15 +8,15 @@ Google Colab notebooks and lightweight runtime patches for running **[SUPRA-Tex]
 
 ## One-Click Launch / 一键打开 Colab
 
-| 版本 / Edition | 适用 GPU | 功能 / Capability | 需 HF/DINOv3 权限？ | 启动链接 |
+| 版本 / Edition | 适用 GPU | 功能 / Capability | 需登录/挂载 Drive？ | 启动链接 |
 | --- | --- | --- | --- | --- |
-| **Free T4 保底版** (`SUPRA_Tex_Colab_T4.ipynb`) | **免费 Colab T4** (15 GB VRAM / 12.7 GB RAM) | 已有 3D 网格 PBR 材质补全 (`texturing.py`) | **否**（免登录） | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/chensjtu/SUPRA-Tex-Colab/blob/main/notebooks/SUPRA_Tex_Colab_T4.ipynb) |
-| **Full 加速版** (`SUPRA_Tex_Colab.ipynb`) | **Colab L4 / A100** (≥ 24 GB VRAM / ≥ 40 GB RAM) | 单图生成带 PBR 贴图的 3D GLB (`infer.py`) + 已有网格贴图 | 挂载共享 Drive 则**否**；否则需 DINOv3 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/chensjtu/SUPRA-Tex-Colab/blob/main/notebooks/SUPRA_Tex_Colab.ipynb) |
+| **Free T4 保底版** (`SUPRA_Tex_Colab_T4.ipynb`) | **免费 Colab T4** (15 GB VRAM / 12.7 GB RAM) | 已有 3D 网格 PBR 材质补全 (`texturing.py`) | **否（零认证直接 `Run all`）** | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/chensjtu/SUPRA-Tex-Colab/blob/main/notebooks/SUPRA_Tex_Colab_T4.ipynb) |
+| **Full 加速版** (`SUPRA_Tex_Colab.ipynb`) | **Colab L4 / A100** (≥ 24 GB VRAM / ≥ 40 GB RAM) | 单图生成 4K PBR 3D GLB (`infer.py`) + 已有网格贴图 | **否（零认证直接 `Run all`）** | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/chensjtu/SUPRA-Tex-Colab/blob/main/notebooks/SUPRA_Tex_Colab.ipynb) |
 
-> **Shared Google Drive Checkpoints & Precompiled Wheels / 共享权重与预编译包 (`SUPRA-Tex-Colab`, 62.3 GB — T4 + L4/A100/H100)**  
+> **Shared Google Drive Backup Bundle / 共享权重备份包 (`SUPRA-Tex-Colab`, 62.3 GB)**  
 > 👉 https://drive.google.com/drive/folders/1ty0SdWarqvAjM-R5Je_skqNMbCtNcekP?usp=sharing  
-> - **English**: Click **Organize → Add shortcut to Drive** into your **My Drive** root (`MyDrive/SUPRA-Tex-Colab`) to skip HF login and Meta DINOv3 approval in the Full L4/A100 edition (optional for the Free T4 edition, which runs with zero login/auth out of the box!).  
-> - **中文**：点击 **「整理 → 添加快捷方式到云端硬盘 (Add shortcut to Drive)」** 放到「我的云端硬盘」根目录（`MyDrive/SUPRA-Tex-Colab`），供 L4/A100 完整版免 HF 登录、免 DINOv3 权限直接运行（免费 T4 版默认零挂载、零认证开箱即用）。
+> - **English**: Both notebooks now run with **zero Google Drive mount and zero Hugging Face login** out of the box (prebuilt wheels from GitHub Releases + public HF models to local NVMe SSD + shared DINOv3 fetched directly via `gdown` in ~12s). Mounting this folder via **Add shortcut to Drive** is only needed as a backup if anonymous Drive quota is temporarily busy.  
+> - **中文**：两份 Notebook 现在默认**全部零挂载 Drive、零登录 HF、零弹窗开箱即用**（GitHub Releases 秒装预编译 wheel + 公开权重直拉本地 SSD + 共享 DINOv3 直接 `gdown` 12 秒免认证拉取）；仅在匿名下载撞到 Drive 临时限流时才需要添加快捷方式挂载备用。
 
 ---
 
@@ -67,13 +67,13 @@ Verified on **Colab A100-SXM4-80GB High-RAM** (`79 GB VRAM`, `167 GB RAM`, `12 C
   1. 点击上方 **Free T4 保底版** 的 **Open in Colab** 徽章，确认 `Runtime → Change runtime type → T4 GPU`。
   2. 直接点击 **`Runtime → Run all`** 即可：无需挂载 Google Drive、无需登录 Hugging Face，自动从 GitHub Releases 秒装预编译 T4 wheel（约 **23 秒**）并免登录拉取公开权重（约 10.9 GB），全新 T4 端到端共约 **4.85 分钟**。
 
-### 2. L4 / A100 Full Sprint Edition (Shared Drive skips DINOv3 approval) / L4 / A100 完整加速版（挂载共享 Drive 免申请 DINOv3）
+### 2. L4 / A100 Full Sprint Edition (Zero Auth, Zero Drive Mount) / L4 / A100 完整加速版（同样零认证、零挂载）
 - **English**:
-  1. Open the shared Google Drive folder [**`SUPRA-Tex-Colab`**](https://drive.google.com/drive/folders/1ty0SdWarqvAjM-R5Je_skqNMbCtNcekP?usp=sharing), click **Organize → Add shortcut to Drive**, and place it in your **My Drive** root (`MyDrive/SUPRA-Tex-Colab`). *(Using a Drive shortcut avoids public download rate limits and `gdown`'s 50-file folder cap, without consuming your Drive quota.)*
-  2. Click the **Full** **Open in Colab** badge above, select `L4` or `A100` in `Runtime → Change runtime type`, and run sequentially (~30s wheel install).
+  1. Click the **Full** **Open in Colab** badge above and select `L4` or `A100` in `Runtime → Change runtime type`.
+  2. Click **`Runtime → Run all`**. No Google Drive mount or Hugging Face login is required — Step 3 installs all 5 prebuilt wheels from GitHub Releases (~1 min), Step 4 fetches public weights to local NVMe SSD + shared DINOv3 via zero-auth `gdown` (~12s, ~3.2 min total once), and Step 6 generates a **4K PBR 3D GLB in ~2.4–2.9 min** on A100! *(If anonymous Drive quota is ever hit during heavy traffic, simply add a Drive shortcut to `MyDrive/SUPRA-Tex-Colab` and check `USE_GOOGLE_DRIVE = True` in Step 2.)*
 - **中文**：
-  1. 打开共享 Google Drive 文件夹：[**`SUPRA-Tex-Colab` 共享权重与预编译包**](https://drive.google.com/drive/folders/1ty0SdWarqvAjM-R5Je_skqNMbCtNcekP?usp=sharing)，点击右上角 **「整理 → 添加快捷方式到云端硬盘 (Add shortcut to Drive)」**，放到「我的云端硬盘」根目录（`MyDrive/SUPRA-Tex-Colab`）。*(使用快捷方式挂载可以避免触发 Google Drive 单日流量限额与 `gdown` 50 文件目录上限，且不占同学自己的 Drive 空间。)*
-  2. 点击上方 **Full 加速版** 的 **Open in Colab** 徽章，确认 `Runtime → Change runtime type` 选了 `L4` 或 `A100`，按顺序运行即可（已有预编译 wheel 时环境安装仅需约 **30 秒**）。
+  1. 点击上方 **Full 加速版** 的 **Open in Colab** 徽章，在 `Runtime → Change runtime type` 中选择 `L4` 或 `A100`。
+  2. 直接点击 **`Runtime → Run all`** 即可：无需挂载 Drive、无需登录 HF、无需申请 DINOv3 权限——第 3 步从 GitHub Releases 秒装 5 个预编译 wheel（~1 分钟），第 4 步直拉全部权重到本地 SSD（含免认证 `gdown` 12 秒拉取 DINOv3，一次性共 ~3.2 分钟），第 6 步在 A100 上每张图仅需 **2.4–2.9 分钟** 即可生成 **4K PBR 3D GLB**！*（如遇高峰期匿名限流，再勾选第 2 步 `USE_GOOGLE_DRIVE = True` 挂载快捷方式作为备份即可。）*
 
 ---
 
