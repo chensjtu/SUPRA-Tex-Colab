@@ -40,12 +40,16 @@ Colab Cell 3 automatically clones upstream `Supra-3D/SUPRA-Tex`, downloads prebu
 
 ---
 
-## Student Quick Start (Google Drive Shared Bundle) / 同学使用步骤
+## Student Quick Start / 同学使用步骤
 
+### 免费 T4 保底版（零认证、零挂载，直接 Run All）
+1. 点击上方 **Free T4 保底版** 的 **Open in Colab** 徽章，确认 `Runtime → Change runtime type → T4 GPU`。
+2. 直接点击 **`Runtime → Run all`** 即可：无需挂载 Google Drive、无需登录 Hugging Face，自动从 GitHub Releases 秒装预编译 T4 wheel（~20 秒）并免登录拉取公开权重（~10 GB）。
+
+### L4 / A100 完整加速版（挂载共享 Drive，免申请 DINOv3 权限）
 1. 打开共享 Google Drive 文件夹：[**`SUPRA-Tex-Colab` 共享权重与预编译包**](https://drive.google.com/drive/folders/1ty0SdWarqvAjM-R5Je_skqNMbCtNcekP?usp=sharing)，点击右上角 **「整理 → 添加快捷方式到云端硬盘 (Add shortcut to Drive)」**，放到「我的云端硬盘」根目录（`MyDrive/SUPRA-Tex-Colab`）。
-   *(使用快捷方式挂载而不是公开链接反复下载，可以避免触发 Google Drive 单日流量限额。)*
-2. 点击上方对应的 **Open in Colab** 徽章，确认菜单 `Runtime → Change runtime type` 选了对应 GPU（`T4` 或 `L4/A100`）。
-3. 从第 1 步按顺序向下运行即可；已有预编译 wheel 时环境安装仅需约 **20–30 秒**。
+   *(使用快捷方式挂载可以避免触发 Google Drive 单日流量限额与 `gdown` 50 文件目录上限，且不占同学自己的 Drive 空间。)*
+2. 点击上方 **Full 加速版** 的 **Open in Colab** 徽章，确认 `Runtime → Change runtime type` 选了 `L4` 或 `A100`，按顺序运行即可（已有预编译 wheel 时环境安装仅需约 **30 秒**）。
 
 ---
 
