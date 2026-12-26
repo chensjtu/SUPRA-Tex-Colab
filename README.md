@@ -13,6 +13,10 @@ Google Colab notebooks and lightweight runtime patches for running **[SUPRA-Tex]
 | **Free T4 保底版** (`SUPRA_Tex_Colab_T4.ipynb`) | **免费 Colab T4** (15 GB VRAM / 12.7 GB RAM) | 已有 3D 网格 PBR 材质补全 (`texturing.py`) | **否**（免登录） | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/chensjtu/SUPRA-Tex-Colab/blob/main/notebooks/SUPRA_Tex_Colab_T4.ipynb) |
 | **Full 加速版** (`SUPRA_Tex_Colab.ipynb`) | **Colab L4 / A100** (≥ 24 GB VRAM / ≥ 40 GB RAM) | 单图生成带 PBR 贴图的 3D GLB (`infer.py`) + 已有网格贴图 | 挂载共享 Drive 则**否**；否则需 DINOv3 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/chensjtu/SUPRA-Tex-Colab/blob/main/notebooks/SUPRA_Tex_Colab.ipynb) |
 
+> **共享 Google Drive 权重 & 预编译包（`SUPRA-Tex-Colab`，62.3 GB，含 T4 + L4/A100/H100 全部权重与预编译 wheel）**：  
+> 👉 https://drive.google.com/drive/folders/1ty0SdWarqvAjM-R5Je_skqNMbCtNcekP?usp=sharing  
+> 点击进入后选 **「整理 → 添加快捷方式到云端硬盘 (Add shortcut to Drive)」** 放到「我的云端硬盘」根目录（`MyDrive/SUPRA-Tex-Colab`），即可免编译、免 HF 登录、免 DINOv3 权限直接运行！
+
 ---
 
 ## Included Speedups & T4 Compatibility (`patches/t4_speedup.patch`)
@@ -38,10 +42,10 @@ Colab Cell 3 automatically clones upstream `Supra-3D/SUPRA-Tex`, downloads prebu
 
 ## Student Quick Start (Google Drive Shared Bundle) / 同学使用步骤
 
-1. 打开维护者分享的 Google Drive 文件夹（默认名 `SUPRA-Tex-Colab`），点击右上角 **「整理 → 添加快捷方式到云端硬盘 (Add shortcut to Drive)」**，放到「我的云端硬盘」根目录（`MyDrive/SUPRA-Tex-Colab`）。
+1. 打开共享 Google Drive 文件夹：[**`SUPRA-Tex-Colab` 共享权重与预编译包**](https://drive.google.com/drive/folders/1ty0SdWarqvAjM-R5Je_skqNMbCtNcekP?usp=sharing)，点击右上角 **「整理 → 添加快捷方式到云端硬盘 (Add shortcut to Drive)」**，放到「我的云端硬盘」根目录（`MyDrive/SUPRA-Tex-Colab`）。
    *(使用快捷方式挂载而不是公开链接反复下载，可以避免触发 Google Drive 单日流量限额。)*
 2. 点击上方对应的 **Open in Colab** 徽章，确认菜单 `Runtime → Change runtime type` 选了对应 GPU（`T4` 或 `L4/A100`）。
-3. 从第 1 步按顺序向下运行即可；已有预编译 wheel 时环境安装仅需约 **30–60 秒**。
+3. 从第 1 步按顺序向下运行即可；已有预编译 wheel 时环境安装仅需约 **20–30 秒**。
 
 ---
 
@@ -52,13 +56,13 @@ Colab Cell 3 automatically clones upstream `Supra-3D/SUPRA-Tex`, downloads prebu
 ```text
 SUPRA-Tex-Colab/
 ├── wheels/
-│   ├── py311-torch2.x-sm75/        # T4 预编译 4 wheels (nvdiffrast, flex_gemm, cumesh, o_voxel)
-│   └── py311-torch2.x-all-gpus/    # 或 sm89 / sm80 预编译 5 wheels (+ natten)
+│   ├── py313-torch2.14.1+cu130-sm75/      # T4 预编译 4 wheels (nvdiffrast, flex_gemm, cumesh, o_voxel)
+│   └── py313-torch2.14.1+cu130-all-gpus/  # L4/A100/H100 通用预编译 5 wheels (+ natten)
 └── ckpts/
-    ├── t4_texturing/               # ~10 GB（T4 保底版与 L4/A100 完整版共用）
+    ├── t4_texturing/               # ~10.9 GB（T4 保底版与 L4/A100 完整版共用）
     │   ├── completion/
     │   └── vae/
-    └── full_extra/                 # ~55 GB（仅 L4/A100 图生 3D 需要）
+    └── full_extra/                 # ~51.3 GB（仅 L4/A100 图生 3D 需要）
         ├── material/
         ├── qwen-base/
         ├── geometry/
